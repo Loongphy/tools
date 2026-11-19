@@ -18,13 +18,14 @@
             "backgroundImageOpacity": 0.3,
             "colorScheme": 
             {
-                "dark": "Catppuccin Frappe",
+                "dark": "Catppuccin Mocha",
                 "light": "Catppuccin Latte"
             },
             "cursorShape": "filledBox",
             "font": 
             {
-                "face": "Berkeley Mono, CaskaydiaCove Nerd Font, HarmonyOS Sans SC"
+                "face": "Berkeley Mono, CaskaydiaCove Nerd Font, LXGW WenKai Mono",
+                "weight": "medium"
             },
             "opacity": 78,
             "pathTranslationStyle": "wsl",
