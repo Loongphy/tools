@@ -38,6 +38,22 @@
 - `d` - `nr dev` 的别名（需要 @antfu/ni）
 - `e` - `edit.exe` 的别名（Windows 编辑器）
 
+## CLI / 系统服务
+
+| 工具 | 描述 | 文件 |
+|------|------|------|
+| **devin-autoretry** | Devin CLI 免费模型撞 429 后，按 5 分钟窗口串行补发 `continue`（systemd 常驻） | [devin-autoretry](./devin-autoretry) · [说明](./devin-autoretry.md) |
+
+```bash
+cd /coding/tools
+ln -sf "$PWD/devin-autoretry" ~/.local/bin/devin-autoretry
+install -Dm644 devin-autoretry.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now devin-autoretry
+```
+
+调度模型：注入当成稀缺令牌 → 全局同时只发 1 条 → 12 秒探针判定「接住 / 429」→ 一遇 429 就封窗到下个窗口边界。
+依据与参数见 [devin-autoretry.md](./devin-autoretry.md)。
+
 ## 工具列表
 
 | 工具 | 描述 | 文件 |
