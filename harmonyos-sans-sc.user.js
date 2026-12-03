@@ -2,7 +2,7 @@
 // @name         HarmonyOS Sans SC
 // @namespace    https://loongphy.com
 // @author       Loongphy
-// @version      2.5.0
+// @version      2.5.3
 // @description  白名单站点字体替换为 HarmonyOS Sans SC（webfont + 本地回退），菜单可一键添加当前站点（精确域或 *.主域 通配）
 // @license      PolyForm-Noncommercial-1.0.0; https://polyformproject.org/licenses/noncommercial/1.0.0/
 // @match        *://*/*
@@ -25,6 +25,7 @@
     'grok.com/*',
     'chatgpt.com/*',
     'gemini.google.com/*',
+    'aistudio.google.com/*',
   ];
 
   // 读取规则列表（字符串数组），并合并默认规则
@@ -99,25 +100,27 @@
 
   // ========== 菜单：域名规则直接展示 ==========
 
-  const matched = getMatchedPatterns();
-  GM_registerMenuCommand(
-    matched.length
-      ? '已匹配规则：' + matched.join(', ')
-      : '未匹配规则',
-    () => { /* 只是展示状态，点击不做事 */ }
-  );
+  if (window === window.top) {
+    const matched = getMatchedPatterns();
+    GM_registerMenuCommand(
+      matched.length
+        ? '已匹配规则：' + matched.join(', ')
+        : '未匹配规则',
+      () => { /* 只是展示状态，点击不做事 */ }
+    );
 
-  // 两种规则的实际字符串
-  const exactPattern    = host + '/*';              // 如 www.google.com/*
-  const wildcardPattern = '*.' + mainDomain + '/*'; // 如 *.google.com/*
+    // 两种规则的实际字符串
+    const exactPattern    = host + '/*';              // 如 www.google.com/*
+    const wildcardPattern = '*.' + mainDomain + '/*'; // 如 *.google.com/*
 
-  GM_registerMenuCommand('添加：' + exactPattern, () => {
-    addPattern(exactPattern);
-  });
+    GM_registerMenuCommand('添加：' + exactPattern, () => {
+      addPattern(exactPattern);
+    });
 
-  GM_registerMenuCommand('添加：' + wildcardPattern, () => {
-    addPattern(wildcardPattern);
-  });
+    GM_registerMenuCommand('添加：' + wildcardPattern, () => {
+      addPattern(wildcardPattern);
+    });
+  }
 
   // ========== 只有匹配规则时才真正执行脚本 ==========
   if (!isEnabledOnThisHost()) {
@@ -137,7 +140,17 @@ const CSS = `
 
 /* 正文/表单统一用 HarmonyOS */
 html, body, h1, h2, h3, h4, h5, h6,
-p, span, a, div,
+p, a, div,
+/*
+ * Gemini / AI Studio 的正文用 span 承载，所以也要替换 span；但图标同样是 span。
+ * 新版 Gemini 的图标是 <span aria-hidden="true" style="font-variation-settings: 'FILL' ...">info</span>，
+ * 类名是构建时哈希（如 .x1djzii9），无法按类名排除，因此按图标的稳定特征排除：
+ * - 类名含 symbols（Material / Google / Luminous Symbols）或 material-icons
+ * - aria-hidden="true"（图标对读屏隐藏）
+ * - 内联 FILL / GRAD 轴（Material Symbols 连字图标的特征）
+ * 否则图标会退化成 "info"、"arrow_forward_ios" 等文字。
+ */
+span:not([class*='symbols']):not([class*='material-icons']):not([aria-hidden='true']):not([style*='FILL']):not([style*='GRAD']),
 table, tr, td, th,
 ul, ol, li,
 input, button, select, textarea {
