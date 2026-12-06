@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         linux.do 已读标记
 // @namespace    https://loongphy.com
-// @version      1.1.0
-// @description  已读标题标灰，未读行保留 Discourse 原生未读数字并加「✓」一键标记已读
+// @version      2.0.0
+// @description  给未完全读完的话题加「标记已读」按钮；不复制、不隐藏 Discourse 原生未读数字
 // @author       loongphy
 // @license      MIT
 // @icon64       https://www.google.com/s2/favicons?sz=64&domain=linux.do
@@ -13,32 +13,30 @@
 // @downloadURL  https://github.com/Loongphy/tools/raw/refs/heads/main/linux-do-read-mark.user.js
 // ==/UserScript==
 //
-// linux.do 是 Discourse，列表行的状态和徽标本来就由服务端数据渲染：
-//   - tr.unseen-topic   新帖；标题后自带 .badge-notification.new-topic 圆点
-//   - tr.unread-posts   看过但有新回复；标题后自带 .badge-notification.unread-posts 数字
-//   - 其余              已读；默认主题没有任何视觉标识
-// 未读数字不是脚本算的：它就在 .badge-notification.unread-posts 的文本里，
-// 来自列表 JSON 的 unread_posts，脚本不复制、不替换，原样保留。
-// 因此脚本只补默认主题缺的两件事：
-//   1. 已读行标题用主题的次级文字色标灰；
-//   2. 未读行在原生未读数字后加一个「✓」，点击调用 Discourse 自己的
-//      PUT /topics/bulk + operation[type]=dismiss_posts（官方批量忽略用的同一接口）
-//      标记已读，不是手动改 DOM 伪造状态；成功后在 /new、/unread 里立即收起该行。
-// 不改字重、字号，也不隐藏或替换 Discourse 自带的新帖圆点/未读数字
-// （只有本页刚标记已读、Ember 还没刷新时，临时隐藏该行残留的旧徽标）。
-// 未登录时不加任何东西（匿名访问没有可靠的已读状态）。
-// SPA 路由、无限滚动、Ember 重渲染、message-bus 实时插入话题由
-// MutationObserver + 1.5s 轮询补扫。
+// linux.do 是 Discourse，未读数字本来就是服务端渲染并显示的：
+//   tr.unread-posts + .badge-notification.unread-posts，文本来自列表 JSON 的 unread_posts。
+// 旧版脚本反而复制这个数字、再用 CSS 把原生蓝色数字隐藏；本版不再复制/隐藏。
+//
+// 现在只做默认站点没有的一件事：
+//   给未完全读完的行加一个「标记已读」按钮：
+//     - 新帖 unseen-topic       → PUT /topics/bulk, operation[type]=dismiss_topics
+//     - 看过但有新回复 unread-posts → PUT /topics/bulk, operation[type]=dismiss_posts
+//   这是 Discourse 官方批量忽略用的同一接口，不是手动改 DOM 伪造状态。
+//   成功后：/new、/unread 列表里收起该行；其它列表中移除按钮，并临时隐藏该行残留的旧徽标。
+//
+// 完全读完的行不加按钮、不标灰、不加文字；新帖的圆点、未读帖的数字原样保留。
+// 不改字重、字号、标题颜色，也不隐藏或替换 Discourse 自带徽标（标记成功后的那一行除外）。
+// 未登录时不加按钮。SPA 路由、无限滚动、Ember 重渲染由 MutationObserver + 1.5s 轮询补扫。
 //
 // 2026-12 在 linux.do 主题 105 实测：桌面表格行、分类/标签列表和移动端布局都正常；
-// dismiss_posts 返回 {topic_ids:[id]}，刷新后 last_read_post_number 推到最高楼层。
+// dismiss_topics / dismiss_posts 都返回 {topic_ids:[id]}，刷新后状态一致。
 //
 (function () {
   'use strict';
 
   if (window.__linuxDoReadMark) return;
-  window.__linuxDoReadMark = '1.1.0';
-  document.documentElement.setAttribute('data-ldr-version', '1.1.0');
+  window.__linuxDoReadMark = '2.0.0';
+  document.documentElement.setAttribute('data-ldr-version', '2.0.0');
 
   /* ---------------------------------------------------------------- 常量 */
 
@@ -46,11 +44,11 @@
   var SWEEP_DEBOUNCE = 120;
   var MARK_TITLE = '标记为已读';
 
-  var ROW_READ = 'ldr-read';
-  var ROW_GONE = 'ldr-gone';
   var MARK = 'ldr-mark';
+  var JUST_READ = 'ldr-just-read';
+  var ROW_GONE = 'ldr-gone';
 
-  // 本页内刚标记过的 topicId：Ember 还没刷新时 DOM 仍是 unread-posts，先按已读显示
+  // 本页刚标记过的 topicId：Ember 还没刷新时 DOM 仍是 unseen/unread，先压住
   var overrides = new Set();
   // 在 /new、/unread 里已标记、应从当前列表收起的 topicId
   var hidden = new Set();
@@ -89,35 +87,31 @@
     if (document.getElementById('ldr-style')) return;
     var style = document.createElement('style');
     style.id = 'ldr-style';
-    // 只挂两条额外规则：已读标题标灰、未读行尾的 ✓ 按钮。颜色全走主题变量。
+    // 唯一新增的可视元素是「标记已读」按钮。所有颜色走主题变量。
     style.textContent = [
-      // 已读标题降为次级色；字重/字号保持页面原样
-      'html.ldr-on tr.ldr-read a.title{color:var(--primary-medium,#919191);}',
-
-      // 刚标记已读、Ember 尚未刷新时，隐藏旧的新帖圆点/未读数字，
-      // 避免灰色标题旁还挂着未读状态。只作用于本次会话刚标记过的行，
-      // 不碰服务端已经渲染为已读的正常行。
-      'html.ldr-on tr.ldr-override .topic-post-badges .badge-notification.new-topic,',
-      'html.ldr-on tr.ldr-override .topic-post-badges .badge-notification.unread-posts{display:none!important;}',
-
-      // 未读行尾的「✓」：默认半透明，悬停整行时清晰；不覆盖任何自带样式
       'html.ldr-on .ldr-mark{display:inline-flex;align-items:center;justify-content:center;',
-      'width:20px;height:20px;margin-left:4px;padding:0;border:1px solid var(--primary-low,#e9e9e9);',
-      'border-radius:50%;background:transparent;color:var(--tertiary,#099dd7);',
-      'font-family:inherit;font-size:12px;line-height:1;cursor:pointer;opacity:.45;',
-      'vertical-align:1px;transition:opacity .12s,background .12s;}',
-      'html.ldr-on tr:hover .ldr-mark,html.ldr-on .ldr-mark:focus-visible{opacity:1;}',
+      'height:18px;margin-left:6px;padding:0 7px;border:1px solid var(--primary-low,#e9e9e9);',
+      'border-radius:9px;background:transparent;color:var(--primary-medium,#919191);',
+      'font-family:inherit;font-size:.72rem;line-height:1;white-space:nowrap;cursor:pointer;',
+      'vertical-align:1px;opacity:.6;transition:opacity .12s,color .12s,border-color .12s,background .12s;}',
+      'html.ldr-on tr:hover .ldr-mark,html.ldr-on .ldr-mark:focus-visible{opacity:1;color:var(--tertiary,#099dd7);',
+      'border-color:var(--tertiary,#099dd7);}',
       'html.ldr-on .ldr-mark:hover{background:var(--tertiary-low,#e0f4fb);}',
       'html.ldr-on .ldr-mark:focus-visible{outline:2px solid var(--tertiary,#099dd7);outline-offset:1px;}',
       'html.ldr-on .ldr-mark[disabled]{cursor:default;opacity:.35;}',
       'html.ldr-on .ldr-mark.ldr-mark-failed{color:var(--danger,#e45735);border-color:var(--danger,#e45735);}',
 
-      // 标记成功后，在只看未读的列表里立即收起该行
+      // 只隐藏「本页刚标记成功、Ember 尚未刷新」的那一行旧徽标；
+      // 正常已读行本来就没有圆点/未读数字，这里不会影响页面其它状态。
+      'html.ldr-on tr.ldr-just-read .topic-post-badges .badge-notification.new-topic,',
+      'html.ldr-on tr.ldr-just-read .topic-post-badges .badge-notification.unread-posts{display:none!important;}',
+
+      // 在只看未读的列表里，标记成功后立即收起该行
       'html.ldr-on tr.ldr-gone{display:none!important;}',
 
-      // 移动端没有 hover：按钮常显并放大到可点尺寸
-      'html.mobile-view.ldr-on .ldr-mark{width:26px;height:26px;font-size:14px;opacity:1;}',
-      '@media (max-width:580px){html.ldr-on .ldr-mark{width:26px;height:26px;font-size:14px;opacity:1;}}'
+      // 移动端：按钮常显并放大到可点尺寸
+      'html.mobile-view.ldr-on .ldr-mark{height:24px;padding:0 9px;font-size:.8rem;opacity:1;}',
+      '@media (max-width:580px){html.ldr-on .ldr-mark{height:24px;padding:0 9px;font-size:.8rem;opacity:1;}}'
     ].join('');
     (document.head || document.documentElement).appendChild(style);
     document.documentElement.classList.add('ldr-on');
@@ -125,11 +119,10 @@
 
   /* ---------------------------------------------------------------- 渲染 */
 
-  // 放 ✓ 按钮的容器：优先 Discourse 自己的 .topic-post-badges（未读数字就在这里），
+  // 放按钮的容器：优先 Discourse 自己的 .topic-post-badges（未读数字/新帖圆点就在这里），
   // 没有就建一个；Horizon 等非经典布局退回标题的父元素。
   function badgeHost(row, titleA) {
     var line = row.querySelector('.link-top-line') || (titleA && titleA.parentElement);
-    // 兜底路径如果落在标题 <a> 里，就往上挪一层，避免把按钮嵌进链接
     if (line && line.tagName === 'A') line = line.parentElement;
     if (!line) return null;
     var host = line.querySelector('.topic-post-badges');
@@ -148,37 +141,30 @@
     btn.setAttribute('data-ldr-topic', id);
     btn.setAttribute('aria-label', MARK_TITLE);
     btn.setAttribute('title', MARK_TITLE);
-    btn.textContent = '✓';
+    btn.textContent = '标记已读';
     return btn;
   }
 
   function paint(row, id, state, titleA, logged) {
-    // 未登录时不标灰、不加按钮：匿名访问没有可靠的已读状态
-    if (!logged) {
-      row.classList.remove(ROW_READ);
-      var none = row.querySelector('button.' + MARK);
-      if (none) none.remove();
-      return;
-    }
+    row.classList.toggle(JUST_READ, logged && overrides.has(id));
 
-    row.classList.toggle(ROW_READ, state === 'read');
-
-    // 只有「看过但有未读回复」的行才给 ✓；新帖保留自带圆点，已读行不额外加东西
     var btn = row.querySelector('button.' + MARK);
-    if (state !== 'unread') {
+    // 未登录，或已经完全读完：不按钮、不加任何文字/颜色
+    if (!logged || state === 'read') {
       if (btn) btn.remove();
       return;
     }
 
+    // 新帖、以及看过但有新增回复的帖子：加「标记已读」
     var host = badgeHost(row, titleA);
     if (!host) return;
     if (!btn) btn = createMarkButton(id);
-    // 放在原生未读数字之后；主题重渲染把按钮挪走时重新挂回
+    // 放在原生圆点/未读数字之后；主题重渲染把按钮挪走时重新挂回
     if (btn.parentElement !== host) host.appendChild(btn);
   }
 
   function sweep() {
-    // SPA 换页后清掉内存里的已读覆盖。页面还没加载出新列表时也没关系，等下一轮。
+    // SPA 换页后清掉本页的临时已读覆盖
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
       overrides.clear();
@@ -193,7 +179,6 @@
       var titleA = row.querySelector('a.title');
       if (!id || !titleA) continue;
       paint(row, id, stateOf(row, id), titleA, logged);
-      row.classList.toggle('ldr-override', logged && overrides.has(id));
       row.classList.toggle(ROW_GONE, logged && filtered && hidden.has(id));
     }
   }
@@ -206,12 +191,11 @@
     return keys.length ? String(errors[keys[0]]) : '';
   }
 
-  // Discourse 官方的批量忽略接口；topic_ids 只含当前这一条。
-  // 200 但 topic_ids 为空 = 这条不在可操作状态（比如已读/已选中）。
-  function dismissPosts(id, csrf) {
+  // 官方批量接口；topic_ids 只含当前这一条。
+  function bulkDismiss(type, id, csrf) {
     var body = new URLSearchParams();
     body.append('topic_ids[]', id);
-    body.append('operation[type]', 'dismiss_posts');
+    body.append('operation[type]', type);
 
     var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
     var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 12000) : 0;
@@ -244,12 +228,12 @@
   function flashFailure(btn, message) {
     if (!btn || !btn.isConnected) return;
     btn.classList.add('ldr-mark-failed');
-    btn.textContent = '!';
+    btn.textContent = '失败';
     btn.setAttribute('title', '标记失败：' + message);
     setTimeout(function () {
       if (!btn.isConnected) return;
       btn.classList.remove('ldr-mark-failed');
-      btn.textContent = '✓';
+      btn.textContent = '标记已读';
       btn.setAttribute('title', MARK_TITLE);
     }, 3000);
   }
@@ -257,17 +241,19 @@
   function markRead(id, row, btn) {
     id = String(id);
     if (busy.has(id)) return;
-    if (stateOf(row, id) !== 'unread') return;
+    if (stateOf(row, id) === 'read') return;
+
     var csrf = csrfToken();
     if (!csrf) {
       flashFailure(btn, '未登录或页面已过期');
       return;
     }
 
+    var isNew = row.classList.contains('unseen-topic');
     busy.add(id);
     btn.disabled = true;
 
-    dismissPosts(id, csrf).then(function (ids) {
+    bulkDismiss(isNew ? 'dismiss_topics' : 'dismiss_posts', id, csrf).then(function (ids) {
       if (ids.indexOf(Number(id)) === -1) {
         throw new Error('服务端没有改动这条帖子，请刷新后重试');
       }
@@ -275,7 +261,7 @@
       if (isFilteredView()) hidden.add(id);
       sweep();
     }).catch(function (err) {
-      if (window.console && console.warn) console.warn('[linux.do 已读标记]', err);
+      if (window.console && console.warn) console.warn('[linux.do 标记已读]', err);
       flashFailure(btn, err && err.message ? err.message : String(err));
     }).then(function () {
       busy.delete(id);
@@ -283,7 +269,7 @@
     });
   }
 
-  // 用捕获阶段拦下按钮点击，避免触发 Discourse/主题给标题行挂的跳转
+  // 捕获阶段拦下按钮点击，避免触发标题行/主题挂的跳转
   document.addEventListener('click', function (e) {
     var t = e.target;
     var btn = t && t.closest ? t.closest('button.' + MARK) : null;
