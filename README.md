@@ -53,7 +53,6 @@
 | **X 回复过滤** | 从用户 `/with_replies` 里筛出有非本人回复的回复，并可内联展开对话。 | [x-reply-filter.user.js](./x-reply-filter.user.js) |
 | **x-com-block.user.js** | 黑名单csv批量屏蔽 | [x-com-block.user.js](./x-com-block.user.js) |
 | **linux.do 发帖时间列** | 给 linux.do 话题列表新增发帖时间列，适配移动端和多主题 | [linux-do-post-time.user.js](./linux-do-post-time.user.js) |
-| **linux.do 已读标记** | 未完全读完的话题加「标记已读」按钮；原生未读数字/新帖圆点保留，不改标题样式 | [linux-do-read-mark.user.js](./linux-do-read-mark.user.js) |
 | **X 游客解锁** | 去掉未登录访问 x.com 时的“继续前往 X”遮罩墙 / 侧栏登录卡片 / 登录弹窗（含点帖后的注册墙），展开被截断的正文；资料页静默自动追加游客接口挖到的帖子（克隆原生卡片渲染） | [x-guest-unlock.user.js](./x-guest-unlock.user.js) |
 | **HarmonyOS Sans SC 字体替换** | 白名单站点字体替换为 HarmonyOS Sans SC（webfont + 本地回退），菜单一键添加当前站点 | [harmonyos-sans-sc.user.js](./harmonyos-sans-sc.user.js) |
 
