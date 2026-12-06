@@ -1,8 +1,0 @@
-# devin-autoretry 文案规则：`键 = 要发送的内容`
-# 键可以是会话名，也可以是 pid；`*` 是兜底。脚本每轮重读，改完即时生效。
-#
-# 安装：cp devin-autoretry.rules.example ~/.config/devin/autoretry.rules
-
-# polite-humerus  = /goal resume
-# bedecked-study  = continue
-* = continue
