@@ -43,8 +43,6 @@ ICO_COGS = "\uf085"     # nf-fa-cogs
 ICO_PLAN = "\uf400"     # nf-oct-light_bulb
 ICO_EDITS = "\uf448"    # nf-oct-pencil
 ICO_AUTO = "\uf427"     # nf-oct-rocket
-ICO_GEAR = "\uf423"     # nf-oct-gear
-ICO_WARN = "\uf071"     # nf-fa-warning
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 SETTINGS_PATH = os.path.expanduser("~/.gemini/antigravity-cli/settings.json")
@@ -163,42 +161,64 @@ def load_orchestrator_settings() -> tuple[str, dict]:
         return "", {}
 
 
+EFFORT_DISPLAY_MAP = {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "XHigh",
+    "max": "Max",
+}
+
+EFFORT_SHORT_RULES = (
+    (re.compile(r"\s*\(xhigh\)", re.IGNORECASE), "(XH)"),
+    (re.compile(r"\s*\(high\)", re.IGNORECASE), "(H)"),
+    (re.compile(r"\s*\(medium\)", re.IGNORECASE), "(M)"),
+    (re.compile(r"\s*\(low\)", re.IGNORECASE), "(L)"),
+    (re.compile(r"\s*\(max\)", re.IGNORECASE), "(Max)"),
+)
+
+
+def format_effort_label(effort: str) -> str:
+    """Normalize reasoning effort label casing (e.g., xhigh -> XHigh)."""
+    key = effort.strip().lower()
+    return EFFORT_DISPLAY_MAP.get(key, effort.strip().capitalize())
+
+
+def strip_model_brand(name: str) -> str:
+    """Strip redundant vendor/family prefixes while keeping full effort labels."""
+    return name.replace("Gemini 4 ", "").replace("Claude ", "").strip()
+
+
 def shorten_single_model(name: str) -> str:
     """Shorten a model label cleanly for compact status bar layouts."""
-    out = name.replace("Gemini 4 ", "").replace("Claude ", "").strip()
-    for src, dst in (
-        (" (XHigh)", "(XH)"),
-        ("(XHigh)", "(XH)"),
-        (" (High)", "(H)"),
-        ("(High)", "(H)"),
-        (" (Medium)", "(M)"),
-        ("(Medium)", "(M)"),
-        (" (Low)", "(L)"),
-        ("(Low)", "(L)"),
-        (" (Max)", "(Max)"),
-        ("(Max)", "(Max)"),
-    ):
-        out = out.replace(src, dst)
+    out = strip_model_brand(name)
+    for pat, dst in EFFORT_SHORT_RULES:
+        out = pat.sub(dst, out)
     return out
 
 
-def resolve_model_display(model_obj: dict) -> tuple[str, str, str]:
-    """Return (full_label, compact_label, quota_hint_model) for single or Orchestrator models."""
+def resolve_model_display(model_obj: dict) -> tuple[str, str, str, str]:
+    """Return (full_label, mid_label, compact_label, quota_hint_model)."""
     raw_model = str(model_obj.get("display_name") or model_obj.get("id") or "").strip()
     model_id = str(model_obj.get("id") or "").strip()
     effort = str(model_obj.get("effort") or "").strip()
 
     if not raw_model:
-        return "", "", ""
+        return "", "", "", ""
 
     if "orchestrator" not in raw_model.lower() and "orchestrator" not in model_id.lower():
         eff_sfx = (
-            f" ({effort.capitalize()})"
+            f" ({format_effort_label(effort)})"
             if effort and effort.lower() not in raw_model.lower()
             else ""
         )
         full_label = f"{raw_model}{eff_sfx}"
-        return full_label, shorten_single_model(full_label), full_label
+        return (
+            full_label,
+            strip_model_brand(full_label),
+            shorten_single_model(full_label),
+            full_label,
+        )
 
     saved_model, orch = load_orchestrator_settings()
     m = re.search(r"\(([^)]+)\)", raw_model)
@@ -223,15 +243,17 @@ def resolve_model_display(model_obj: dict) -> tuple[str, str, str]:
 
     if planner == executor:
         full_label = planner
+        mid_label = strip_model_brand(planner)
         compact_label = shorten_single_model(planner)
     else:
         if planner.startswith("Gemini 4 ") and executor.startswith("Gemini 4 "):
             full_label = f"{planner} + {executor[len('Gemini 4 '):]}"
         else:
             full_label = f"{planner} + {executor}"
+        mid_label = f"{strip_model_brand(planner)} + {strip_model_brand(executor)}"
         compact_label = f"{shorten_single_model(planner)}+{shorten_single_model(executor)}"
 
-    return full_label, compact_label, planner
+    return full_label, mid_label, compact_label, planner
 
 
 def find_git_root(cwd: str) -> bool:
@@ -480,17 +502,142 @@ def build_quota_segments(d: dict, quota_hint_model: str) -> tuple[str, str]:
     return seg_5h, seg_wk
 
 
-def build_right_parts(d: dict) -> dict[str, str]:
-    """Build formatted telemetry pieces for the right side and two-line fallback."""
-    state = str(d.get("agent_state") or "idle").lower()
-    state_tok = ""
-    if state in ("working", "tool_use", "authenticating", "initializing"):
-        state_tok = f"{CYAN}{ICO_GEAR}{R}"
-    elif state == "reviewing":
-        state_tok = f"{YELLOW}{ICO_PLAN}{R}"
-    elif state == "error":
-        state_tok = f"{RED}{ICO_WARN}{R}"
+def resolve_transcript_path(d: dict) -> str:
+    """Resolve transcript.jsonl path from payload or conversation_id."""
+    tp = str(d.get("transcript_path") or "").strip()
+    if tp and os.path.isfile(tp):
+        return tp
+    cid = str(d.get("conversation_id") or d.get("session_id") or "").strip()
+    if not cid:
+        return ""
+    candidate = os.path.expanduser(
+        f"~/.gemini/antigravity-cli/brain/{cid}/.system_generated/logs/transcript.jsonl"
+    )
+    return candidate if os.path.isfile(candidate) else ""
 
+
+def collect_cache_stats(d: dict) -> tuple[float, float | None] | None:
+    """Return (cumulative_pct, last_pct) from transcript.jsonl with incremental byte-offset cache."""
+    total_in = 0
+    total_cr = 0
+    last_in: int | None = None
+    last_cr: int | None = None
+
+    path = resolve_transcript_path(d)
+    if path:
+        try:
+            real_path = os.path.realpath(path)
+            st = os.stat(real_path)
+            uid = os.getuid() if hasattr(os, "getuid") else 0
+            digest = hashlib.sha1(real_path.encode("utf-8", "replace")).hexdigest()[:12]
+            cache_path = os.path.join(
+                tempfile.gettempdir(), f"agy-statusline-cache-{uid}-{digest}.json"
+            )
+
+            offset = 0
+            need_scan = True
+            try:
+                with open(cache_path, "r", encoding="utf-8") as f:
+                    cached = json.load(f)
+                if isinstance(cached, dict) and cached.get("ino") == st.st_ino:
+                    c_off = int(cached.get("offset", 0))
+                    if c_off == st.st_size and cached.get("mtime_ns") == st.st_mtime_ns:
+                        total_in = int(cached.get("total_in", 0))
+                        total_cr = int(cached.get("total_cr", 0))
+                        last_in = cached.get("last_in")
+                        last_cr = cached.get("last_cr")
+                        need_scan = False
+                    elif 0 < c_off <= st.st_size:
+                        offset = c_off
+                        total_in = int(cached.get("total_in", 0))
+                        total_cr = int(cached.get("total_cr", 0))
+                        last_in = cached.get("last_in")
+                        last_cr = cached.get("last_cr")
+            except Exception:
+                pass
+
+            if need_scan and offset < st.st_size:
+                with open(real_path, "rb") as f:
+                    f.seek(offset)
+                    chunk = f.read()
+                nl = chunk.rfind(b"\n")
+                if nl >= 0:
+                    complete = chunk[: nl + 1]
+                    new_offset = offset + nl + 1
+                    for raw_line in complete.splitlines():
+                        if (
+                            b"input_tokens" not in raw_line
+                            and b"cache_read_tokens" not in raw_line
+                        ):
+                            continue
+                        try:
+                            obj = json.loads(raw_line.decode("utf-8", "replace"))
+                        except ValueError:
+                            continue
+                        if not isinstance(obj, dict):
+                            continue
+                        inp = int(obj.get("input_tokens") or 0)
+                        cr = int(obj.get("cache_read_tokens") or 0)
+                        if inp > 0 or cr > 0:
+                            total_in += inp
+                            total_cr += cr
+                            last_in = inp
+                            last_cr = cr
+
+                    try:
+                        fd, tmp_path = tempfile.mkstemp(
+                            prefix=f"agy-cache-{uid}-",
+                            suffix=".tmp",
+                            dir=tempfile.gettempdir(),
+                        )
+                        try:
+                            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                                json.dump(
+                                    {
+                                        "ino": st.st_ino,
+                                        "offset": new_offset,
+                                        "mtime_ns": st.st_mtime_ns,
+                                        "total_in": total_in,
+                                        "total_cr": total_cr,
+                                        "last_in": last_in,
+                                        "last_cr": last_cr,
+                                    },
+                                    f,
+                                )
+                            os.replace(tmp_path, cache_path)
+                        except Exception:
+                            try:
+                                os.unlink(tmp_path)
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    if total_in + total_cr == 0:
+        cw = d.get("context_window") if isinstance(d.get("context_window"), dict) else {}
+        cu = cw.get("current_usage") if isinstance(cw.get("current_usage"), dict) else {}
+        inp = int(cu.get("input_tokens") or 0)
+        cr = int(cu.get("cache_read_input_tokens") or 0)
+        if inp > 0 or cr > 0:
+            total_in = last_in = inp
+            total_cr = last_cr = cr
+
+    if total_in + total_cr <= 0:
+        return None
+
+    cum_pct = total_cr / (total_cr + total_in) * 100.0
+    last_pct = (
+        (last_cr / (last_cr + last_in) * 100.0)
+        if (last_in is not None and last_cr is not None and (last_cr + last_in) > 0)
+        else None
+    )
+    return cum_pct, last_pct
+
+
+def build_right_parts(d: dict) -> dict[str, str]:
+    """Build formatted telemetry pieces for progressive single-line layouts."""
     cycle = str(d.get("cycle_mode") or "").lower()
     mode_tok = ""
     if cycle == "plan":
@@ -505,7 +652,19 @@ def build_right_parts(d: dict) -> dict[str, str]:
     if isinstance(vim_obj, dict) and vim_obj.get("mode"):
         vim_mode = f"{GRAY}[{vim_obj['mode']}]{R}"
 
-    head_str = " ".join(t for t in (state_tok, mode_tok, vim_mode) if t)
+    head_str = " ".join(t for t in (mode_tok, vim_mode) if t)
+
+    # Cache hit rate (cumulative / last request, matching pi status header)
+    cache_stats = collect_cache_stats(d)
+    if cache_stats is not None:
+        cum_pct, last_pct = cache_stats
+        cum_str = f"{cum_pct:.1f}"
+        last_str = f"{last_pct:.1f}" if last_pct is not None else "—"
+        cache_full = f"{GRAY}Cache {cum_str}%/last {last_str}%{R}"
+        cache_cmp = f"{GRAY}C {cum_str}%/{last_str}%{R}"
+    else:
+        cache_full = ""
+        cache_cmp = ""
 
     # Context window (no `ctx` text prefix, no block bar)
     cw = d.get("context_window") if isinstance(d.get("context_window"), dict) else {}
@@ -530,11 +689,6 @@ def build_right_parts(d: dict) -> dict[str, str]:
     else:
         ctx_full = f"{GRAY}{ICO_CTX} 0%{R}"
         ctx_cmp = f"{GRAY}{ICO_CTX} 0%{R}"
-
-    # Cost
-    cost = d.get("cost") if isinstance(d.get("cost"), dict) else {}
-    usd = cost.get("total_usd")
-    cost_str = f"{YELLOW}${usd:.2f}{R}" if isinstance(usd, (int, float)) else ""
 
     # Dynamic extras
     extras: list[str] = []
@@ -564,77 +718,78 @@ def build_right_parts(d: dict) -> dict[str, str]:
     cid = str(d.get("conversation_id") or d.get("session_id") or "").strip()
     short_id = cid[:8] if cid else "-"
     sid_str = f"{GRAY}{ICO_HASH} {short_id}{R}"
-    help_cue = f"{GRAY}?{R}"
 
-    right_full_items = [
-        x for x in (head_str, ctx_full, cost_str, extras_str, sid_str) if x
-    ]
-    right_cmp_items = [x for x in (state_tok, ctx_cmp, cost_str, sid_str) if x]
-
-    right_full = f"{SEP.join(right_full_items)}  {help_cue}" if right_full_items else help_cue
-    right_compact = SEP.join(right_cmp_items)
-
-    left2_full = SEP.join(x for x in (head_str, ctx_full, cost_str, extras_str) if x)
-    left2_cmp = SEP.join(x for x in (state_tok, ctx_cmp, cost_str) if x)
+    right_full_items = [x for x in (head_str, cache_full, ctx_full, extras_str, sid_str) if x]
+    right_mid_items = [x for x in (head_str, cache_cmp, ctx_cmp, sid_str) if x]
+    right_no_sid_items = [x for x in (head_str, cache_cmp, ctx_cmp) if x]
+    right_no_mode_items = [x for x in (cache_cmp, ctx_cmp) if x]
 
     return {
-        "right_full": right_full,
-        "right_compact": right_compact,
-        "left2_full": left2_full,
-        "left2_cmp": left2_cmp,
-        "sid_help": f"{sid_str}  {help_cue}",
-        "sid_only": sid_str,
+        "right_full": SEP.join(right_full_items),
+        "right_mid": SEP.join(right_mid_items),
+        "right_no_sid": SEP.join(right_no_sid_items),
+        "right_no_mode": SEP.join(right_no_mode_items),
+        "right_ctx_only": ctx_cmp,
     }
 
 
+def resolve_usable_width(d: dict) -> int:
+    """Resolve safe usable width from payload terminal_width or COLUMNS env var."""
+    raw_cols = d.get("terminal_width")
+    cols = int(raw_cols) if isinstance(raw_cols, (int, float)) and raw_cols > 0 else 0
+    if cols <= 0:
+        env_cols = os.environ.get("COLUMNS", "").strip()
+        if env_cols.isdigit() and int(env_cols) > 0:
+            cols = int(env_cols)
+    if cols <= 0:
+        cols = 100
+    if cols <= 8:
+        return max(1, cols)
+    return max(1, cols - 4)
+
+
 def render(d: dict) -> list[str]:
-    """Render 1 or 2 status lines adapted to terminal_width."""
+    """Render a single status line adapted progressively to terminal_width."""
     model_obj = d.get("model") if isinstance(d.get("model"), dict) else {}
-    full_label, cmp_label, quota_hint_model = resolve_model_display(model_obj)
+    full_label, mid_label, cmp_label, quota_hint_model = resolve_model_display(model_obj)
     model_full = f"{CYAN}{ICO_MODEL} {full_label}{R}" if full_label else ""
+    model_mid = f"{CYAN}{ICO_MODEL} {mid_label}{R}" if mid_label else ""
     model_cmp = f"{CYAN}{ICO_MODEL} {cmp_label}{R}" if cmp_label else ""
 
     git_str = format_git_segment(collect_git_status(d))
     seg_5h, seg_wk = build_quota_segments(d, quota_hint_model)
 
     left_full = SEP.join(x for x in (model_full, git_str, seg_5h, seg_wk) if x)
+    left_mid = SEP.join(x for x in (model_mid, git_str, seg_5h, seg_wk) if x)
     left_cmp = SEP.join(x for x in (model_cmp, git_str, seg_5h, seg_wk) if x)
+    left_no_model = SEP.join(x for x in (git_str, seg_5h, seg_wk) if x)
+    left_quota_only = SEP.join(x for x in (seg_5h, seg_wk) if x)
     rp = build_right_parts(d)
+    usable = resolve_usable_width(d)
 
-    raw_cols = d.get("terminal_width")
-    cols = int(raw_cols) if isinstance(raw_cols, (int, float)) and raw_cols > 0 else 100
-    usable = max(40, cols - 4)
+    candidates = [
+        (left_full, rp["right_full"]),           # 1. Full model + full right (Cache X%/last Y% + token ratio + sid)
+        (left_full, rp["right_mid"]),            # 2. Full model + compact cache (C X%/Y%) + mode + sid
+        (left_mid, rp["right_mid"]),             # 3. Strip brand prefix + compact cache + mode + sid
+        (left_mid, rp["right_no_sid"]),          # 4. Drop sid (keep mid model + mode + compact cache)
+        (left_cmp, rp["right_no_sid"]),          # 5. Abbreviate model (keep mode + compact cache)
+        (left_cmp, rp["right_no_mode"]),         # 6. Drop mode (keep cmp model + compact cache)
+        (left_cmp, rp["right_ctx_only"]),        # 7. Drop cache (keep cmp model + git + quota + ctx)
+        (left_no_model, rp["right_ctx_only"]),   # 8. Drop model (keep git + 5h/wk + ctx)
+        (left_quota_only, rp["right_ctx_only"]), # 9. Drop git (keep 5h/wk + ctx)
+        (seg_5h, rp["right_ctx_only"]),          # 10. Keep 5h + ctx
+    ]
 
-    # 1. Wide single-line
-    if vis_len(left_full) + vis_len(rp["right_full"]) + 2 <= usable:
-        return [align_lr(left_full, rp["right_full"], usable)]
+    for left, right in candidates:
+        if not left and not right:
+            continue
+        gap = 2 if (left and right) else 0
+        if vis_len(left) + vis_len(right) + gap <= usable:
+            return [align_lr(left, right, usable)]
 
-    # 2. Balanced single-line
-    if vis_len(left_full) + vis_len(rp["right_compact"]) + 2 <= usable:
-        return [align_lr(left_full, rp["right_compact"], usable)]
-
-    # 3. Compact single-line
-    if vis_len(left_cmp) + vis_len(rp["right_compact"]) + 2 <= usable:
-        return [align_lr(left_cmp, rp["right_compact"], usable)]
-
-    # 4. Two-line fallback
-    mg_full = SEP.join(x for x in (model_full, git_str) if x)
-    mg_cmp = SEP.join(x for x in (model_cmp, git_str) if x)
-    q_str = SEP.join(x for x in (seg_5h, seg_wk) if x)
-
-    if mg_full and vis_len(mg_full) + vis_len(q_str) + (2 if q_str else 0) <= usable:
-        line1 = align_lr(mg_full, q_str, usable)
-    else:
-        line1 = align_lr(mg_cmp or mg_full, q_str, usable)
-
-    if vis_len(rp["left2_full"]) + vis_len(rp["sid_help"]) + 2 <= usable:
-        line2 = align_lr(rp["left2_full"], rp["sid_help"], usable)
-    elif vis_len(rp["left2_cmp"]) + vis_len(rp["sid_help"]) + 2 <= usable:
-        line2 = align_lr(rp["left2_cmp"], rp["sid_help"], usable)
-    else:
-        line2 = align_lr(rp["left2_cmp"], rp["sid_only"], usable)
-
-    return [line1, line2]
+    # 10. Extreme narrow fallback: safe single-line truncation
+    fallback = seg_5h or rp["right_ctx_only"] or model_cmp
+    return [truncate_ansi(fallback, usable)]
 
 
 def main() -> None:

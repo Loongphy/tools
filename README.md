@@ -37,7 +37,8 @@ Custom status line for Antigravity CLI (`agy`) aligned with the Codex TUI status
 - **Codex-style left layout**: `model │ git │ 5h quota + local HH:MM reset │ weekly quota` using Nerd Font v3 icons (no block/sparkline bars).
 - **Orchestrator planner + executor resolution**: Reads `orchestrator.planner` and `orchestrator.executor` from `~/.gemini/antigravity-cli/settings.json` (with official defaults fallback) so `Orchestrator (...)` expands to the active planner + executor pair.
 - **Cached Git status**: Single-call `git -c core.fsmonitor=false status --porcelain=v2 --branch -z --untracked-files=normal` with a 3s temp-file cache and 1.5s timeout, showing branch, `↑ahead`, `↓behind`, `+changed`, and `?untracked`.
-- **Clean context & session telemetry**: Displays context usage (`%` and token ratio, without `ctx` prefix), estimated USD cost, active modes/extras, conversation ID prefix (`-` before the first prompt), and responsive 1-line / 2-line fallback based on `terminal_width`.
+- **Prompt cache hit rate**: Incrementally reads `transcript.jsonl` (cached by inode/mtime/byte-offset in `/tmp/`, with `context_window.current_usage` fallback) to display cumulative and last-request cache hit rates (`Cache XX.X%/last YY.Y%`, compact `C XX.X%/YY.Y%`).
+- **Clean context & session telemetry**: Displays active cycle modes (`auto` / `edits` / `plan`) and dynamic extras, context usage (`%` and token ratio, without `ctx` prefix), conversation ID prefix (`-` before the first prompt), and strictly single-line progressive width degradation based on `terminal_width` (with `COLUMNS` fallback).
 
 ## Fish Shell Utilities
 
