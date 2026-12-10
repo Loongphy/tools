@@ -75,7 +75,7 @@ Custom status line for Antigravity CLI (`agy`) aligned with the Codex TUI status
 | Tool | Description | File |
 |------|-------------|------|
 | **YouTube Screenshot** | Capture the current video frame timestamp to save or copy to clipboard | [youtube-screenshot.user.js](./youtube-screenshot.user.js) |
-| **Bilibili Subtitle Stitch** | Capture a full frame first, then stitch subsequent bottom subtitle crops chronologically; supports crop range adjustment, segment jump/delete, download, and copy | [bilibili-subtitle-stitch.user.js](./bilibili-subtitle-stitch.user.js) |
-| **CJK-Latin Autospace** | Visual spacing between CJK and Latin/numeric text without mutating content; skips inputs, code blocks, and editable elements | [cjk-latin-autospace.user.js](./cjk-latin-autospace.user.js) |
-| **linux.do Post Time Column** | Add a post creation timestamp column to the linux.do topic list with mobile and multi-theme support | [linux-do-post-time.user.js](./linux-do-post-time.user.js) |
-| **HarmonyOS Sans SC Font** | Replace fonts on whitelisted sites with HarmonyOS Sans SC (webfont + local fallback), with one-click menu toggle for the current site | [harmonyos-sans-sc.user.js](./harmonyos-sans-sc.user.js) |
+| **Bilibili 字幕拼接截图** | 首张截取完整画面，之后截取底部字幕区域并按时间顺序拼接，支持裁剪范围调整、片段定位/删除、下载与复制 | [bilibili-subtitle-stitch.user.js](./bilibili-subtitle-stitch.user.js) |
+| **中英文空格排版** | 中英/数字混排的视觉留白（不改文本）；跳过输入框、代码块和可编辑区域。 | [cjk-latin-autospace.user.js](./cjk-latin-autospace.user.js) |
+| **linux.do 发帖时间列** | 给 linux.do 话题列表新增发帖时间列，适配移动端和多主题 | [linux-do-post-time.user.js](./linux-do-post-time.user.js) |
+| **HarmonyOS Sans SC 字体替换** | 白名单站点字体替换为 HarmonyOS Sans SC（webfont + 本地回退），菜单一键添加当前站点 | [harmonyos-sans-sc.user.js](./harmonyos-sans-sc.user.js) |
