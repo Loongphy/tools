@@ -66,10 +66,6 @@ Custom status line for Antigravity CLI (`agy`) aligned with the Codex TUI status
 - `d` — Alias for `nr dev` (requires `@antfu/ni`)
 - `e` — Alias for `edit.exe` (Windows editor)
 
-## CLI / System Services
-
-- **devin-autoretry** has moved to [devin-dashboard](../devin-dashboard): automatically retries `continue` in 5-minute windows when Devin CLI free models hit HTTP 429 (managed via systemd). Scripts, systemd units, rule examples, and docs live there.
-
 ## Userscripts
 
 | Tool | Description | File |
