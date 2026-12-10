@@ -52,19 +52,10 @@ Custom status line for Antigravity CLI (`agy`) aligned with the Codex TUI status
 - `gc` — Shorthand for `git checkout`
 - `gda` — Fetch latest branches and delete all non-`main` branches
 
-### Node.js Tools
-
-- `node-lts` — Install and configure the latest Node.js LTS release via `fnm`, and automatically install:
-  - `@antfu/ni` — Unified package manager runner
-  - `@openai/codex` — OpenAI Codex CLI
-
 ### Other Utilities
 
-- `kp <port>` — Kill the process listening on the specified port
-- `py` — Alias for `python3`
 - `myip` — Check proxy connectivity by displaying current public IP info
-- `d` — Alias for `nr dev` (requires `@antfu/ni`)
-- `e` — Alias for `edit.exe` (Windows editor)
+- `e` — Alias for `edit.exe` ([Microsoft Edit](https://github.com/microsoft/edit), TUI editor)
 
 ## Userscripts
 
