@@ -1,0 +1,11 @@
+{
+  "model": "Orchestrator (Neon)",
+  "orchestrator": {
+    "planner": "Gemini 4 Neon (High)"
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "~/.gemini/antigravity-cli/statusline.sh",
+    "enabled": true
+  }
+}
