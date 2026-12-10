@@ -30,6 +30,8 @@ Configured in [windows-terminal.json](./windows-terminal.json) under `profiles.d
 
 **Files**: [statusline.py](./antigravity-cli/statusline.py) | [statusline.sh](./antigravity-cli/statusline.sh) | [settings.example.json](./antigravity-cli/settings.example.json)
 
+![agy statusline](https://github.com/user-attachments/assets/af7374c6-36c1-4390-a159-c8782f983980)
+
 Custom status line for Antigravity CLI (`agy`) aligned with the Codex TUI status header style:
 
 - **Codex-style left layout**: `model │ git │ 5h quota + local HH:MM reset │ weekly quota` using Nerd Font v3 icons (no block/sparkline bars).
